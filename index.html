@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Emploi du temps</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Playfair+Display:ital@0;1&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{height:100%;background:#070f1a;font-family:'Outfit',sans-serif;color:#f8fafc;}
+  ::-webkit-scrollbar{width:4px;}::-webkit-scrollbar-track{background:#0a1520;}::-webkit-scrollbar-thumb{background:#1e3a5a;border-radius:4px;}
+  input[type=time]::-webkit-calendar-picker-indicator{filter:invert(1);opacity:.3;}
+  select option{background:#070f1a;}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  @keyframes pop{0%{transform:scale(1)}50%{transform:scale(1.06)}100%{transform:scale(1)}}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}
+  .fade-up{animation:fadeUp .3s ease;}
+  .btn-nav:hover{background:#1e293b!important;}
+  .tab-btn:hover{color:#93c5fd!important;}
+  .task-card:hover{border-color:#1e3a5a!important;transform:translateX(2px);}
+  .add-btn-main:hover{background:#1e3a5a!important;border-color:#3b82f688!important;color:#93c5fd!important;}
+  textarea:focus,input:focus,select:focus{outline:none;border-color:#1e3a5a!important;}
+  .del-btn{opacity:0;transition:opacity .2s;}
+  .task-card:hover .del-btn{opacity:1;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useEffect,useMemo,useRef}=React;
+
+const DAYS_S=["Dim","Lun","Mar","Mer","Jeu","Ven","Sam"];
+const DAYS_F=["Dimanche","Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi"];
+const MONTHS=["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
+const HOURS=Array.from({length:15},(_,i)=>i+7);
+
+const CAT={
+  travail:{label:"Travail",  color:"#60a5fa",bg:"rgba(30,58,82,.25)"},
+  perso:  {label:"Personnel",color:"#f472b6",bg:"rgba(59,13,37,.25)"},
+  sante:  {label:"Santé",    color:"#34d399",bg:"rgba(10,46,32,.25)"},
+  social: {label:"Social",   color:"#fb923c",bg:"rgba(46,24,10,.25)"},
+  autre:  {label:"Autre",    color:"#a78bfa",bg:"rgba(30,26,53,.25)"},
+};
+const PRIO={
+  urgent:{label:"🔴 Urgent",color:"#f87171",sort:0},
+  normal:{label:"🟡 Normal",color:"#fbbf24",sort:1},
+  faible:{label:"🔵 Faible",color:"#60a5fa",sort:2},
+};
+const DURS=[{v:"15",l:"15 min"},{v:"30",l:"30 min"},{v:"60",l:"1 h"},{v:"90",l:"1 h 30"},{v:"120",l:"2 h"},{v:"0",l:"–"}];
+
+const fd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const pretty=d=>`${DAYS_F[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+function weekDates(ref){
+  const d=new Date(ref),mon=new Date(d);
+  mon.setDate(d.getDate()-((d.getDay()+6)%7));
+  return Array.from({length:7},(_,i)=>{const x=new Date(mon);x.setDate(mon.getDate()+i);return x;});
+}
+function streak(data){
+  let s=0;const t=new Date();
+  for(let i=0;i<365;i++){
+    const d=new Date(t);d.setDate(t.getDate()-i);
+    const tasks=data[fd(d)]||[];
+    if(!tasks.length){if(i===0)continue;break;}
+    if(tasks.every(t=>t.done))s++;else break;
+  }
+  return s;
+}
+
+/* ── SVG Ring ── */
+function Ring({pct,done,total,size=110}){
+  const r=40,cx=55,cy=55,circ=2*Math.PI*r;
+  // strokeDashoffset = circ/4 fait partir le trait du haut (12h)
+  // strokeDasharray = [partie colorée, reste vide]
+  const filled = (pct/100)*circ;
+  const empty = circ - filled;
+  const col=pct===100?"#34d399":pct>=50?"#60a5fa":"#f87171";
+  return(
+    <svg width={size} height={size} viewBox="0 0 110 110" style={{filter:`drop-shadow(0 0 16px ${col}55)`,flexShrink:0}}>
+      {/* Fond gris */}
+      <circle cx={cx} cy={cy} r={r} fill="none" stroke="#0f1e30" strokeWidth="10"/>
+      {/* Arc coloré : part du haut, se remplit dans le sens horaire */}
+      <circle cx={cx} cy={cy} r={r} fill="none" stroke={col}
+        strokeWidth="10" strokeLinecap="round"
+        strokeDasharray={`${filled} ${empty}`}
+        strokeDashoffset={-(circ/4)}
+        style={{transition:"stroke-dasharray .8s cubic-bezier(.4,0,.2,1),stroke .4s"}}/>
+      <text x={cx} y={cy-8} textAnchor="middle" fill="#f8fafc" fontSize="20" fontWeight="700" fontFamily="Outfit">{Math.round(pct)}%</text>
+      <text x={cx} y={cy+10} textAnchor="middle" fill="#64748b" fontSize="10" fontFamily="Outfit">{done}/{total} tâches</text>
+    </svg>
+  );
+}
+
+function MiniRing({pct,size=28}){
+  const r=10,cx=14,cy=14,circ=2*Math.PI*r,dash=(pct/100)*circ;
+  return(
+    <svg width={size} height={size} viewBox="0 0 28 28">
+      <circle cx={cx} cy={cy} r={r} fill="none" stroke="#1e293b" strokeWidth="4"/>
+      <circle cx={cx} cy={cy} r={r} fill="none"
+        stroke={pct===100?"#34d399":pct>0?"#60a5fa":"transparent"}
+        strokeWidth="4" strokeLinecap="round"
+        strokeDasharray={`${dash} ${circ}`} strokeDashoffset={circ/4}
+        style={{transition:"stroke-dasharray .5s"}}/>
+      {pct>0&&<text x={cx} y={cy+3.5} textAnchor="middle" fill="#f8fafc" fontSize="6" fontWeight="700" fontFamily="Outfit">{Math.round(pct)}%</text>}
+    </svg>
+  );
+}
+
+/* ── Week Strip ── */
+function WeekStrip({data,cur,onSelect}){
+  const today=fd(new Date());
+  return(
+    <div style={{display:"flex",gap:6,marginBottom:20}}>
+      {weekDates(cur).map(d=>{
+        const k=fd(d),tasks=data[k]||[],pct=tasks.length?tasks.filter(t=>t.done).length/tasks.length*100:0;
+        const isActive=k===fd(cur),isToday=k===today;
+        return(
+          <button key={k} onClick={()=>onSelect(d)} style={{flex:1,background:isActive?"#162d4a":"#0a1520",
+            border:`1px solid ${isActive?"#60a5fa66":isToday?"#fbbf2466":"#1e293b"}`,
+            borderRadius:12,padding:"8px 4px",cursor:"pointer",display:"flex",
+            flexDirection:"column",alignItems:"center",gap:4,transition:"all .2s"}}>
+            <span style={{fontSize:10,color:isToday?"#fbbf24":isActive?"#60a5fa":"#475569",
+              textTransform:"uppercase",letterSpacing:1,fontWeight:600}}>{DAYS_S[d.getDay()]}</span>
+            <span style={{fontSize:13,color:isActive?"#f8fafc":"#64748b",fontWeight:700}}>{d.getDate()}</span>
+            <MiniRing pct={pct}/>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ── Week Bar Chart ── */
+function WeekBars({data,cur}){
+  const week=weekDates(cur);
+  const wd=week.map(d=>{const t=data[fd(d)]||[];return{day:d,total:t.length,done:t.filter(x=>x.done).length};});
+  const wt=wd.reduce((s,x)=>s+x.total,0),wdn=wd.reduce((s,x)=>s+x.done,0);
+  const mx=Math.max(...wd.map(x=>x.total),1);
+  return(
+    <div style={{background:"#0a1520",border:"1px solid #1e293b",borderRadius:16,padding:"18px 20px"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+        <span style={{fontSize:11,color:"#475569",textTransform:"uppercase",letterSpacing:2}}>Semaine</span>
+        <span style={{fontSize:13,color:"#60a5fa",fontWeight:700}}>{wdn}/{wt} · {wt?Math.round(wdn/wt*100):0}%</span>
+      </div>
+      <div style={{display:"flex",alignItems:"flex-end",gap:6,height:72}}>
+        {wd.map(({day,total,done})=>{
+          const pct=total?done/total*100:0,h=total?Math.max(8,(total/mx)*64):5;
+          const isCur=fd(day)===fd(cur);
+          return(
+            <div key={fd(day)} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:4}}>
+              <div style={{width:"100%",height:72,display:"flex",flexDirection:"column",justifyContent:"flex-end"}}>
+                <div style={{width:"100%",height:h,borderRadius:6,overflow:"hidden",background:"#1e293b"}}>
+                  <div style={{height:`${pct}%`,width:"100%",background:pct===100?"#34d399":"#3b82f6",transition:"height .5s ease"}}/>
+                </div>
+              </div>
+              <span style={{fontSize:10,color:isCur?"#f8fafc":"#334155",fontWeight:isCur?700:400}}>{DAYS_S[day.getDay()]}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ── Timeline ── */
+function Timeline({tasks}){
+  const timed=tasks.filter(t=>t.time);
+  if(!timed.length)return(
+    <div style={{textAlign:"center",padding:"60px 0",color:"#334155",fontSize:14}}>
+      Ajoute des horaires à tes tâches pour voir la timeline 🕐
+    </div>
+  );
+  const totalH=14;
+  return(
+    <div style={{position:"relative",paddingLeft:44,paddingTop:4,paddingBottom:20}}>
+      <div style={{position:"absolute",left:32,top:0,bottom:0,width:2,background:"#1e3a5a",borderRadius:1}}/>
+      {HOURS.map(h=>(
+        <div key={h} style={{height:52,position:"relative",display:"flex",alignItems:"center"}}>
+          <span style={{position:"absolute",left:-44,fontSize:10,color:"#334155",width:36,textAlign:"right"}}>{h}h</span>
+          <div style={{position:"absolute",left:0,right:0,top:"50%",height:1,background:"#1e293b"}}/>
+        </div>
+      ))}
+      {timed.map(t=>{
+        const [hh,mm]=t.time.split(":").map(Number);
+        const dur=Math.max(parseInt(t.duration||"30"),20);
+        const top=((hh-7)*60+mm)/(totalH*60)*100;
+        const height=Math.max(dur/(totalH*60)*100,3);
+        const cat=CAT[t.category]||CAT.autre;
+        return(
+          <div key={t.id} style={{
+            position:"absolute",left:10,right:0,
+            top:`${top}%`,height:`${height}%`,minHeight:26,
+            background:cat.bg,border:`1px solid ${cat.color}44`,
+            borderLeft:`3px solid ${cat.color}`,
+            borderRadius:"0 10px 10px 0",padding:"4px 12px",
+            display:"flex",alignItems:"center",gap:8,
+            opacity:t.done?.6:1,overflow:"hidden",transition:"opacity .3s"
+          }}>
+            {t.done&&<span style={{fontSize:11,color:cat.color,flexShrink:0}}>✓</span>}
+            <span style={{fontSize:11,color:cat.color,fontWeight:600,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{t.text}</span>
+            {t.duration&&t.duration!=="0"&&<span style={{fontSize:10,color:cat.color+"88",flexShrink:0,marginLeft:"auto"}}>{DURS.find(d=>d.v===t.duration)?.l}</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ── Task Card ── */
+function TaskCard({task,onToggle,onDelete,onUpdate}){
+  const [open,setOpen]=useState(false);
+  const [note,setNote]=useState(task.note||"");
+  const cat=CAT[task.category]||CAT.autre;
+  const prio=PRIO[task.priority]||PRIO.normal;
+  return(
+    <div className="task-card" style={{background:task.done?"#0b1f0e":"#0f1e30",
+      border:`1px solid ${task.done?"#34d39944":cat.color+"22"}`,
+      borderLeft:`4px solid ${task.done?"#34d399":prio.color}`,
+      borderRadius:14,overflow:"hidden",transition:"all .25s",
+      animation:"fadeUp .3s ease",cursor:"pointer"}}>
+      <div style={{display:"flex",alignItems:"center",gap:12,padding:"13px 14px"}} onClick={()=>onToggle(task.id)}>
+        <div style={{width:22,height:22,borderRadius:7,flexShrink:0,
+          border:`2px solid ${task.done?"#34d399":prio.color}`,
+          background:task.done?"#34d399":"transparent",
+          display:"flex",alignItems:"center",justifyContent:"center",transition:"all .2s"}}>
+          {task.done&&<span style={{color:"#0a2a12",fontSize:13,fontWeight:900,lineHeight:1}}>✓</span>}
+        </div>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:14,fontWeight:600,color:task.done?"#475569":"#f1f5f9",
+            textDecoration:task.done?"line-through":"none",
+            whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",transition:"color .2s"}}>
+            {task.text}
+          </div>
+          <div style={{display:"flex",gap:8,marginTop:4,flexWrap:"wrap",alignItems:"center"}}>
+            {task.time&&<span style={{fontSize:11,color:"#475569"}}>⏰ {task.time}</span>}
+            {task.duration&&task.duration!=="0"&&<span style={{fontSize:11,color:"#475569"}}>⏱ {DURS.find(d=>d.v===task.duration)?.l}</span>}
+            <span style={{fontSize:11,color:cat.color,background:cat.bg,borderRadius:6,padding:"2px 8px",border:`1px solid ${cat.color}33`}}>{cat.label}</span>
+            <span style={{fontSize:11,color:prio.color}}>{prio.label}</span>
+            {task.note&&<span style={{fontSize:10,color:"#475569"}}>📝</span>}
+          </div>
+        </div>
+        <div style={{display:"flex",gap:4,flexShrink:0}} onClick={e=>e.stopPropagation()}>
+          <button onClick={()=>setOpen(v=>!v)} title="Note"
+            style={{background:"transparent",border:"none",color:open?"#60a5fa":"#334155",cursor:"pointer",fontSize:14,padding:"4px 6px",borderRadius:7}}>📝</button>
+          <button className="del-btn" onClick={()=>onDelete(task.id)}
+            style={{background:"transparent",border:"none",color:"#ef444466",cursor:"pointer",fontSize:18,padding:"4px 6px",borderRadius:7,lineHeight:1}}>×</button>
+        </div>
+      </div>
+      {open&&(
+        <div style={{borderTop:"1px solid #1e293b",padding:"12px 14px",background:"#080f18"}} onClick={e=>e.stopPropagation()}>
+          <textarea value={note} onChange={e=>setNote(e.target.value)} onBlur={()=>onUpdate(task.id,{note})}
+            placeholder="Notes, liens, remarques…" rows={2}
+            style={{width:"100%",background:"transparent",border:"1px solid #1e293b",borderRadius:9,
+              color:"#94a3b8",fontSize:13,padding:"9px",resize:"none",fontFamily:"Outfit,sans-serif",lineHeight:1.5}}/>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Add Form ── */
+function AddForm({onAdd}){
+  const [open,setOpen]=useState(false);
+  const [text,setText]=useState("");
+  const [time,setTime]=useState("09:00");
+  const [cat,setCat]=useState("travail");
+  const [prio,setPrio]=useState("normal");
+  const [dur,setDur]=useState("60");
+  const ref=useRef();
+  useEffect(()=>{if(open&&ref.current)ref.current.focus();},[open]);
+  const submit=()=>{
+    if(!text.trim())return;
+    onAdd({text:text.trim(),time,category:cat,priority:prio,duration:dur,done:false,note:"",id:Date.now()});
+    setText("");setOpen(false);
+  };
+  const inpStyle={width:"100%",background:"#070f1a",border:"1px solid #1e293b",borderRadius:9,
+    padding:"9px 12px",color:"#f1f5f9",fontSize:13,fontFamily:"Outfit,sans-serif"};
+  if(!open)return(
+    <button className="add-btn-main" onClick={()=>setOpen(true)}
+      style={{width:"100%",background:"#0a1520",border:"2px dashed #1e3a5a",borderRadius:14,
+        padding:"13px",color:"#334155",cursor:"pointer",fontSize:14,fontFamily:"Outfit,sans-serif",
+        display:"flex",alignItems:"center",justifyContent:"center",gap:10,transition:"all .2s",marginBottom:16}}>
+      <span style={{fontSize:20,color:"#3b82f6",lineHeight:1}}>+</span> Nouvelle tâche
+    </button>
+  );
+  return(
+    <div style={{background:"#0a1520",border:"1px solid #1e3a5a",borderRadius:16,padding:18,marginBottom:16,animation:"fadeUp .2s ease"}}>
+      <input ref={ref} value={text} onChange={e=>setText(e.target.value)}
+        onKeyDown={e=>e.key==="Enter"&&submit()} placeholder="Nom de la tâche…"
+        style={{...inpStyle,fontSize:15,marginBottom:12,padding:"11px 14px"}}/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
+        {[
+          {label:"Heure",    el:<input type="time" value={time} onChange={e=>setTime(e.target.value)} style={inpStyle}/>},
+          {label:"Durée",    el:<select value={dur} onChange={e=>setDur(e.target.value)} style={inpStyle}>{DURS.map(d=><option key={d.v} value={d.v}>{d.l}</option>)}</select>},
+          {label:"Catégorie",el:<select value={cat} onChange={e=>setCat(e.target.value)} style={inpStyle}>{Object.entries(CAT).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select>},
+          {label:"Priorité", el:<select value={prio} onChange={e=>setPrio(e.target.value)} style={inpStyle}>{Object.entries(PRIO).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select>},
+        ].map(({label,el})=>(
+          <div key={label}>
+            <label style={{fontSize:10,color:"#475569",display:"block",marginBottom:5,textTransform:"uppercase",letterSpacing:1}}>{label}</label>
+            {el}
+          </div>
+        ))}
+      </div>
+      <div style={{display:"flex",gap:10}}>
+        <button onClick={()=>setOpen(false)} style={{flex:1,background:"transparent",border:"1px solid #1e293b",borderRadius:10,padding:"10px",color:"#64748b",cursor:"pointer",fontSize:13,fontFamily:"Outfit"}}>Annuler</button>
+        <button onClick={submit} style={{flex:2,background:"#1d4ed8",border:"none",borderRadius:10,padding:"10px",color:"#fff",cursor:"pointer",fontSize:14,fontWeight:700,fontFamily:"Outfit"}}>Ajouter la tâche</button>
+      </div>
+    </div>
+  );
+}
+
+/* ── Overflow detection helper ── */
+function getOverflowTasks(data, dateKey, allTasks) {
+  // tasks from previous day that overflow into this day
+  const d = new Date(dateKey);
+  d.setDate(d.getDate() - 1);
+  const prevKey = fd(d);
+  const prevTasks = data[prevKey] || [];
+  return prevTasks.filter(t => {
+    if (!t.time || !t.duration || t.duration === "0") return false;
+    const [hh, mm] = t.time.split(":").map(Number);
+    const endMin = hh * 60 + mm + parseInt(t.duration);
+    return endMin > 24 * 60;
+  });
+}
+
+/* ── Month Calendar ── */
+function MonthCalendar({data, cur, onSelect}) {
+  const today = fd(new Date());
+  const year = cur.getFullYear(), month = cur.getMonth();
+  const firstDay = new Date(year, month, 1);
+  const lastDay = new Date(year, month + 1, 0);
+  // Start week on Monday
+  const startOffset = (firstDay.getDay() + 6) % 7;
+  const cells = [];
+  for (let i = 0; i < startOffset; i++) cells.push(null);
+  for (let d = 1; d <= lastDay.getDate(); d++) cells.push(new Date(year, month, d));
+
+  return (
+    <div style={{background:"#0a1520",border:"1px solid #1e293b",borderRadius:16,padding:"18px 16px",maxWidth:700}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+        <button onClick={()=>{const d=new Date(cur);d.setMonth(d.getMonth()-1);onSelect(d);}}
+          style={{background:"transparent",border:"none",color:"#475569",cursor:"pointer",fontSize:20,padding:"2px 8px",borderRadius:7}}>‹</button>
+        <span style={{fontFamily:"'Space Grotesk',sans-serif",fontWeight:700,fontSize:15,color:"#f1f5f9",letterSpacing:"-0.5px"}}>
+          {MONTHS[month].charAt(0).toUpperCase()+MONTHS[month].slice(1)} {year}
+        </span>
+        <button onClick={()=>{const d=new Date(cur);d.setMonth(d.getMonth()+1);onSelect(d);}}
+          style={{background:"transparent",border:"none",color:"#475569",cursor:"pointer",fontSize:20,padding:"2px 8px",borderRadius:7}}>›</button>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3,marginBottom:6}}>
+        {["L","M","M","J","V","S","D"].map((d,i)=>(
+          <div key={i} style={{textAlign:"center",fontSize:10,color:"#334155",fontWeight:700,padding:"4px 0",textTransform:"uppercase",letterSpacing:1}}>{d}</div>
+        ))}
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3}}>
+        {cells.map((d, i) => {
+          if (!d) return <div key={`e${i}`}/>;
+          const k = fd(d);
+          const tasks = data[k] || [];
+          const pct = tasks.length ? tasks.filter(t=>t.done).length/tasks.length*100 : 0;
+          const isActive = k === fd(cur);
+          const isToday = k === today;
+          const hasTasks = tasks.length > 0;
+          return (
+            <button key={k} onClick={()=>onSelect(d)} style={{
+              background: isActive ? "#1d4ed8" : isToday ? "#162d4a" : "transparent",
+              border: `1px solid ${isActive?"#3b82f6":isToday?"#fbbf2444":"#1e293b11"}`,
+              borderRadius: 9, padding:"6px 2px", cursor:"pointer",
+              display:"flex",flexDirection:"column",alignItems:"center",gap:2,
+              transition:"all .15s", minHeight:44
+            }}>
+              <span style={{fontSize:12,color:isActive?"#fff":isToday?"#fbbf24":"#94a3b8",fontWeight:isActive||isToday?700:400}}>{d.getDate()}</span>
+              {hasTasks && (
+                <div style={{width:"80%",height:3,borderRadius:2,background:"#1e293b",overflow:"hidden"}}>
+                  <div style={{height:"100%",width:`${pct}%`,background:pct===100?"#34d399":"#3b82f6",transition:"width .3s"}}/>
+                </div>
+              )}
+              {hasTasks && <span style={{fontSize:9,color:isActive?"#93c5fd":"#475569"}}>{tasks.length}</span>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ── Year Calendar ── */
+function YearCalendar({data, cur, onSelect}) {
+  const year = cur.getFullYear();
+  return (
+    <div style={{maxWidth:700}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}>
+        <button onClick={()=>{const d=new Date(cur);d.setFullYear(d.getFullYear()-1);onSelect(d);}}
+          style={{background:"transparent",border:"none",color:"#475569",cursor:"pointer",fontSize:20,padding:"2px 8px",borderRadius:7}}>‹</button>
+        <span style={{fontFamily:"'Space Grotesk',sans-serif",fontWeight:700,fontSize:17,color:"#f1f5f9",letterSpacing:"-0.5px"}}>{year}</span>
+        <button onClick={()=>{const d=new Date(cur);d.setFullYear(d.getFullYear()+1);onSelect(d);}}
+          style={{background:"transparent",border:"none",color:"#475569",cursor:"pointer",fontSize:20,padding:"2px 8px",borderRadius:7}}>›</button>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:14}}>
+        {Array.from({length:12},(_,mi)=>{
+          const firstDay = new Date(year,mi,1);
+          const lastDay = new Date(year,mi+1,0);
+          const startOffset=(firstDay.getDay()+6)%7;
+          const cells=[];
+          for(let i=0;i<startOffset;i++)cells.push(null);
+          for(let d=1;d<=lastDay.getDate();d++)cells.push(new Date(year,mi,d));
+          const today=fd(new Date());
+          return (
+            <div key={mi} style={{background:"#0a1520",border:"1px solid #1e293b",borderRadius:12,padding:"10px 8px"}}>
+              <div style={{fontSize:11,fontWeight:700,color:"#60a5fa",textAlign:"center",marginBottom:8,textTransform:"capitalize",letterSpacing:0.5}}>
+                {MONTHS[mi].charAt(0).toUpperCase()+MONTHS[mi].slice(1)}
+              </div>
+              <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:1}}>
+                {cells.map((d,i)=>{
+                  if(!d)return<div key={`e${i}`}/>;
+                  const k=fd(d);
+                  const tasks=data[k]||[];
+                  const pct=tasks.length?tasks.filter(t=>t.done).length/tasks.length*100:0;
+                  const isActive=k===fd(cur),isToday=k===today;
+                  const dot=tasks.length>0?(pct===100?"#34d399":pct>0?"#3b82f6":"#475569"):null;
+                  return(
+                    <button key={k} onClick={()=>onSelect(d)} style={{
+                      background:isActive?"#1d4ed8":isToday?"#162d4a":"transparent",
+                      border:"none",borderRadius:4,padding:"2px 0",cursor:"pointer",
+                      display:"flex",flexDirection:"column",alignItems:"center",gap:1
+                    }}>
+                      <span style={{fontSize:8,color:isActive?"#fff":isToday?"#fbbf24":"#475569",fontWeight:isActive||isToday?700:400,lineHeight:1.4}}>{d.getDate()}</span>
+                      {dot&&<div style={{width:3,height:3,borderRadius:"50%",background:dot}}/>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ── Sport ── */
+const SPORT_TYPES=[
+  {k:"course",  l:"🏃 Course",   unit:"km",  met:{leger:7,  modere:9,  intense:12}},
+  {k:"velo",    l:"🚴 Vélo",     unit:"km",  met:{leger:5,  modere:7,  intense:10}},
+  {k:"natation",l:"🏊 Natation", unit:"m",   met:{leger:5,  modere:7,  intense:9}},
+  {k:"muscu",   l:"💪 Muscu",    unit:"min", met:{leger:3,  modere:5,  intense:7}},
+  {k:"yoga",    l:"🧘 Yoga",     unit:"min", met:{leger:2.5,modere:3,  intense:4}},
+  {k:"marche",  l:"🚶 Marche",   unit:"km",  met:{leger:3,  modere:4,  intense:5}},
+  {k:"autre",   l:"⚡ Autre",    unit:"min", met:{leger:4,  modere:6,  intense:8}},
+];
+const INTENSITE=[{k:"leger",l:"🟢 Léger"},{k:"modere",l:"🟡 Modéré"},{k:"intense",l:"🔴 Intense"}];
+
+// MET × poids(70kg) × durée(h) → kcal estimées
+// Si distance fournie : on recalcule la durée implicite pour course/vélo/marche
+function estimateCal(type, duree, intensite, distance){
+  const st=SPORT_TYPES.find(t=>t.k===type);
+  if(!st||!duree)return "";
+  const met=st.met[intensite]||5;
+  let mins=parseInt(duree)||0;
+  // Vitesses moyennes par intensité (km/h) pour affiner si distance connue
+  const speeds={course:{leger:8,modere:10,intense:13},velo:{leger:15,modere:22,intense:30},marche:{leger:4,modere:5,intense:6}};
+  if(distance&&parseFloat(distance)>0&&speeds[type]){
+    const spd=speeds[type][intensite]||10;
+    const distMins=Math.round(parseFloat(distance)/spd*60);
+    // On prend la moyenne entre durée déclarée et durée implicite
+    mins=Math.round((mins+distMins)/2);
+  }
+  return String(Math.round(met*70*(mins/60)));
+}
+
+function SportView({sport,setSport}){
+  const [form,setForm]=useState({open:false,type:"course",duree:"30",distance:"",cal:estimateCal("course","30","modere",""),intensite:"modere",note:""});
+  const today=fd(new Date());
+  const now=new Date();
+  const mon=new Date(now);mon.setDate(now.getDate()-((now.getDay()+6)%7));
+  const weekDays=Array.from({length:7},(_,i)=>{const d=new Date(mon);d.setDate(mon.getDate()+i);return fd(d);});
+  const weekSessions=sport.sessions.filter(s=>weekDays.includes(s.date));
+  const weekGoalPct=Math.min(100,Math.round(weekSessions.length/sport.goal*100));
+  const totalCal=sport.sessions.reduce((s,x)=>s+(parseInt(x.cal)||0),0);
+  const totalMin=sport.sessions.reduce((s,x)=>s+(parseInt(x.duree)||0),0);
+  const totalSessions=sport.sessions.length;
+
+  const updateForm=(patch)=>{
+    setForm(f=>{
+      const next={...f,...patch};
+      if(patch.type||patch.duree||patch.intensite||patch.distance){
+        next.cal=estimateCal(next.type,next.duree,next.intensite,next.distance);
+      }
+      return next;
+    });
+  };
+
+  const addSession=()=>{
+    if(!form.duree)return;
+    setSport(s=>({...s,sessions:[{...form,id:Date.now(),date:today},...s.sessions].slice(0,200)}));
+    setForm(f=>({...f,open:false,distance:"",cal:estimateCal(f.type,f.duree,f.intensite),note:""}));
+  };
+  const delSession=id=>setSport(s=>({...s,sessions:s.sessions.filter(x=>x.id!==id)}));
+  const inpS={background:"#070f1a",border:"1px solid #1e293b",borderRadius:9,padding:"8px 12px",color:"#f1f5f9",fontSize:13,fontFamily:"Outfit,sans-serif",width:"100%"};
+  return(
+    <div style={{maxWidth:700,display:"flex",flexDirection:"column",gap:16}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10}}>
+        {[{label:"Séances totales",val:totalSessions,icon:"🏅"},{label:"Minutes totales",val:totalMin+"min",icon:"⏱"},{label:"Calories totales",val:totalCal+"kcal",icon:"🔥"}].map(s=>(
+          <div key={s.label} style={{background:"#0a1520",border:"1px solid #1e293b",borderRadius:14,padding:"14px 16px"}}>
+            <div style={{fontSize:18,marginBottom:4}}>{s.icon}</div>
+            <div style={{fontSize:18,fontWeight:700,color:"#f1f5f9",fontFamily:"'Space Grotesk',sans-serif"}}>{s.val}</div>
+            <div style={{fontSize:10,color:"#475569",marginTop:2}}>{s.label}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{background:"#0a1520",border:"1px solid #1e293b",borderRadius:14,padding:"16px"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+          <span style={{fontSize:13,fontWeight:600,color:"#f1f5f9"}}>Objectif semaine</span>
+          <div style={{display:"flex",alignItems:"center",gap:8}}>
+            <span style={{fontSize:12,color:"#34d399",fontWeight:700}}>{weekSessions.length} / {sport.goal} séances</span>
+            <input type="number" min="1" max="14" value={sport.goal}
+              onChange={e=>setSport(s=>({...s,goal:parseInt(e.target.value)||3}))}
+              style={{...inpS,width:50,padding:"4px 8px",textAlign:"center",fontSize:12}}/>
+          </div>
+        </div>
+        <div style={{background:"#0f1e30",borderRadius:8,height:8,overflow:"hidden"}}>
+          <div style={{height:"100%",width:`${weekGoalPct}%`,borderRadius:8,background:weekGoalPct>=100?"#34d399":"#3b82f6",transition:"width .6s ease"}}/>
+        </div>
+        <div style={{display:"flex",gap:6,marginTop:10}}>
+          {weekDays.map((dk,i)=>{
+            const ds=sport.sessions.filter(s=>s.date===dk);
+            const isT=dk===today;
+            return(
+              <div key={dk} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:3}}>
+                <div style={{width:28,height:28,borderRadius:"50%",
+                  background:ds.length?"#065f46":isT?"#162d4a":"#0f1e30",
+                  border:`1px solid ${ds.length?"#34d399":isT?"#fbbf2444":"#1e293b"}`,
+                  display:"flex",alignItems:"center",justifyContent:"center",
+                  fontSize:10,color:ds.length?"#34d399":isT?"#fbbf24":"#334155",fontWeight:700}}>
+                  {ds.length||""}
+                </div>
+                <span style={{fontSize:9,color:isT?"#fbbf24":"#334155"}}>{["L","M","M","J","V","S","D"][i]}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {!form.open?(
+        <button className="add-btn-main" onClick={()=>setForm(f=>({...f,open:true}))}
+          style={{background:"#0a1520",border:"2px dashed #1e3a5a",borderRadius:14,padding:"13px",
+            color:"#334155",cursor:"pointer",fontSize:14,fontFamily:"Outfit,sans-serif",
+            display:"flex",alignItems:"center",justifyContent:"center",gap:10,transition:"all .2s"}}>
+          <span style={{fontSize:20,color:"#34d399",lineHeight:1}}>+</span> Ajouter une séance
+        </button>
+      ):(
+        <div style={{background:"#0a1520",border:"1px solid #34d39944",borderRadius:16,padding:18,animation:"fadeUp .2s ease"}}>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:12}}>
+            {[
+              {label:"Type",el:<select value={form.type} onChange={e=>updateForm({type:e.target.value})} style={inpS}>{SPORT_TYPES.map(t=><option key={t.k} value={t.k}>{t.l}</option>)}</select>},
+              {label:"Durée (min)",el:<input type="number" value={form.duree} onChange={e=>updateForm({duree:e.target.value})} style={inpS} placeholder="30"/>},
+              {label:"Distance",el:<input type="number" value={form.distance} onChange={e=>updateForm({distance:e.target.value})} style={inpS} placeholder="0"/>},
+              {label:<span>Calories <span style={{color:"#34d399",fontSize:9}}>✦ estimé</span></span>,el:<input type="number" value={form.cal} onChange={e=>setForm(f=>({...f,cal:e.target.value}))} style={{...inpS,borderColor:"#34d39933"}} placeholder="0"/>},
+            ].map(({label,el},i)=>(
+              <div key={i}><label style={{fontSize:10,color:"#475569",display:"block",marginBottom:5,textTransform:"uppercase",letterSpacing:1}}>{label}</label>{el}</div>
+            ))}
+          </div>
+          <div style={{marginBottom:12}}>
+            <label style={{fontSize:10,color:"#475569",display:"block",marginBottom:5,textTransform:"uppercase",letterSpacing:1}}>Intensité</label>
+            <div style={{display:"flex",gap:6}}>
+              {INTENSITE.map(i=>(
+                <button key={i.k} onClick={()=>updateForm({intensite:i.k})}
+                  style={{flex:1,background:form.intensite===i.k?"#162d4a":"#070f1a",
+                    border:`1px solid ${form.intensite===i.k?"#3b82f6":"#1e293b"}`,
+                    borderRadius:9,padding:"7px 4px",cursor:"pointer",
+                    color:form.intensite===i.k?"#60a5fa":"#475569",
+                    fontSize:11,fontFamily:"Outfit,sans-serif",transition:"all .2s"}}>{i.l}</button>
+              ))}
+            </div>
+          </div>
+          <input value={form.note} onChange={e=>setForm(f=>({...f,note:e.target.value}))}
+            placeholder="Note optionnelle…" style={{...inpS,marginBottom:12}}/>
+          <div style={{display:"flex",gap:10}}>
+            <button onClick={()=>setForm(f=>({...f,open:false}))}
+              style={{flex:1,background:"transparent",border:"1px solid #1e293b",borderRadius:10,padding:"10px",color:"#64748b",cursor:"pointer",fontSize:13,fontFamily:"Outfit"}}>Annuler</button>
+            <button onClick={addSession}
+              style={{flex:2,background:"#065f46",border:"1px solid #34d39944",borderRadius:10,padding:"10px",color:"#34d399",cursor:"pointer",fontSize:14,fontWeight:700,fontFamily:"Outfit"}}>
+              Enregistrer la séance
+            </button>
+          </div>
+        </div>
+      )}
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {sport.sessions.length===0&&(
+          <div style={{textAlign:"center",padding:"32px 0",color:"#334155",fontSize:14}}>Aucune séance enregistrée — commencez par en ajouter une 💪</div>
+        )}
+        {sport.sessions.map(s=>{
+          const st=SPORT_TYPES.find(t=>t.k===s.type)||SPORT_TYPES[6];
+          const it=INTENSITE.find(i=>i.k===s.intensite)||INTENSITE[1];
+          return(
+            <div key={s.id} className="task-card" style={{background:"#0f1e30",border:"1px solid #1e293b",
+              borderLeft:"4px solid #34d399",borderRadius:14,padding:"12px 14px",
+              display:"flex",alignItems:"center",gap:12,animation:"fadeUp .3s ease"}}>
+              <span style={{fontSize:20}}>{st.l.split(" ")[0]}</span>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:13,fontWeight:600,color:"#f1f5f9"}}>{st.l.split(" ").slice(1).join(" ")}</div>
+                <div style={{display:"flex",gap:8,marginTop:3,flexWrap:"wrap"}}>
+                  <span style={{fontSize:11,color:"#475569"}}>⏱ {s.duree} min</span>
+                  {s.distance&&<span style={{fontSize:11,color:"#475569"}}>📍 {s.distance} {st.unit}</span>}
+                  {s.cal&&<span style={{fontSize:11,color:"#f87171"}}>🔥 {s.cal} kcal</span>}
+                  <span style={{fontSize:11,color:"#475569"}}>{it.l}</span>
+                  <span style={{fontSize:11,color:"#334155"}}>{s.date===today?"Aujourd'hui":s.date}</span>
+                </div>
+                {s.note&&<div style={{fontSize:11,color:"#475569",marginTop:3}}>📝 {s.note}</div>}
+              </div>
+              <button className="del-btn" onClick={()=>delSession(s.id)}
+                style={{background:"transparent",border:"none",color:"#ef444466",cursor:"pointer",fontSize:18,padding:"4px 6px",borderRadius:7,lineHeight:1}}>×</button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function App(){
+  const [cur,setCur]=useState(new Date());
+  const [data,setData]=useState({});
+  const [sport,setSport]=useState({sessions:[],goal:3});
+  const [loaded,setLoaded]=useState(false);
+  const [filter,setFilter]=useState("all");
+  const [sortBy,setSortBy]=useState("time");
+  const [view,setView]=useState("list");
+
+  const key=fd(cur),isToday=fd(new Date())===key;
+  const overflowTasks = getOverflowTasks(data, key, data[key]||[]);
+
+  useEffect(()=>{
+    try{const d=localStorage.getItem("sched-v3");if(d)setData(JSON.parse(d));}catch{}
+    try{const s=localStorage.getItem("sport-v1");if(s)setSport(JSON.parse(s));}catch{}
+    setLoaded(true);
+  },[]);
+  useEffect(()=>{if(loaded)try{localStorage.setItem("sched-v3",JSON.stringify(data));}catch{};},[data,loaded]);
+  useEffect(()=>{if(loaded)try{localStorage.setItem("sport-v1",JSON.stringify(sport));}catch{};},[sport,loaded]);
+
+  const all=data[key]||[];
+  const sorted=useMemo(()=>{
+    const s=[...all];
+    if(sortBy==="time")s.sort((a,b)=>(a.time||"99:99").localeCompare(b.time||"99:99"));
+    if(sortBy==="priority")s.sort((a,b)=>(PRIO[a.priority]?.sort??1)-(PRIO[b.priority]?.sort??1));
+    if(sortBy==="category")s.sort((a,b)=>a.category.localeCompare(b.category));
+    return s;
+  },[all,sortBy]);
+  const filtered=sorted.filter(t=>filter==="todo"?!t.done:filter==="done"?t.done:true);
+
+  const total=all.length,done=all.filter(t=>t.done).length,pct=total?done/total*100:0;
+  const str=useMemo(()=>streak(data),[data]);
+  const remaining=all.filter(t=>!t.done).reduce((s,t)=>s+parseInt(t.duration||"0"),0);
+
+  const add=t=>setData(d=>({...d,[key]:[...(d[key]||[]),t]}));
+  const toggle=id=>setData(d=>({...d,[key]:(d[key]||[]).map(t=>t.id===id?{...t,done:!t.done}:t)}));
+  const del=id=>setData(d=>({...d,[key]:(d[key]||[]).filter(t=>t.id!==id)}));
+  const upd=(id,p)=>setData(d=>({...d,[key]:(d[key]||[]).map(t=>t.id===id?{...t,...p}:t)}));
+  const nav=n=>{const d=new Date(cur);d.setDate(d.getDate()+n);setCur(d);};
+
+  return(
+    <div style={{display:"flex",height:"100vh",overflow:"hidden",
+      background:"#070f1a",
+      backgroundImage:"radial-gradient(ellipse at 0% 0%,#1d4ed80a,transparent 50%),radial-gradient(ellipse at 100% 100%,#0d2a180a,transparent 50%)"}}>
+
+      {/* ─── LEFT SIDEBAR ─── */}
+      <div style={{width:320,flexShrink:0,borderRight:"1px solid #1e293b",
+        padding:"28px 24px",display:"flex",flexDirection:"column",gap:20,overflowY:"auto",
+        background:"#080e1a"}}>
+
+        {/* Logo */}
+        <div>
+          <h1 style={{fontFamily:"'Space Grotesk',sans-serif",fontSize:23,fontWeight:700,color:"#f1f5f9",letterSpacing:"-1px",marginBottom:6}}>
+            📅 Emploi du temps
+          </h1>
+          {str>0&&(
+            <span style={{display:"inline-flex",alignItems:"center",gap:5,background:"#2d1a00",
+              borderRadius:20,padding:"3px 12px",border:"1px solid #92400e55",fontSize:11,color:"#fbbf24",fontWeight:600}}>
+              🔥 {str} jour{str>1?"s":""} consécutif{str>1?"s":""}
+            </span>
+          )}
+        </div>
+
+        {/* Week Strip */}
+        <WeekStrip data={data} cur={cur} onSelect={setCur}/>
+
+        {/* Ring */}
+        <div style={{background:"#0f1e30",border:"1px solid #1e293b",borderRadius:18,padding:"14px",display:"flex",flexDirection:"row",alignItems:"center",gap:14}}>
+          <Ring pct={pct} done={done} total={total}/>
+          <div style={{flex:1,minWidth:0}}>
+            {remaining>0&&(
+              <div style={{fontSize:11,color:"#64748b",marginBottom:6}}>
+                ⏳ ~{remaining>=60?`${Math.floor(remaining/60)}h${remaining%60?` ${remaining%60}min`:""}`:remaining+" min"} restantes
+              </div>
+            )}
+            <div style={{display:"flex",flexWrap:"wrap",gap:5,marginBottom:6}}>
+              {Object.entries(CAT).map(([k,v])=>{
+                const ct=all.filter(t=>t.category===k);
+                if(!ct.length)return null;
+                const cd=ct.filter(t=>t.done).length;
+                return(<span key={k} style={{fontSize:10,background:v.bg,borderRadius:6,padding:"2px 7px",border:`1px solid ${v.color}33`,color:v.color,fontWeight:500}}>{v.label} {cd}/{ct.length}</span>);
+              })}
+              {!all.length&&<span style={{fontSize:11,color:"#334155"}}>Aucune tâche</span>}
+            </div>
+            <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+              {Object.entries(PRIO).map(([k,v])=>{
+                const c=all.filter(t=>t.priority===k&&!t.done).length;
+                return c?<span key={k} style={{fontSize:10,color:v.color}}>{v.label.split(" ")[0]} {c}</span>:null;
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Week bars */}
+        <WeekBars data={data} cur={cur}/>
+
+        {/* Celebration */}
+        {pct===100&&total>0&&(
+          <div style={{textAlign:"center",padding:"16px",background:"linear-gradient(135deg,#052e16,#0a2a12)",
+            borderRadius:14,border:"1px solid #34d39944",animation:"pop .5s ease"}}>
+            <div style={{fontSize:28,marginBottom:4}}>🏆</div>
+            <div style={{fontWeight:700,color:"#34d399",fontSize:15,fontFamily:"'Playfair Display',serif"}}>Journée accomplie !</div>
+            <div style={{fontSize:11,color:"#475569",marginTop:3}}>Toutes les tâches validées. Bravo 💪</div>
+          </div>
+        )}
+      </div>
+
+      {/* ─── RIGHT PANEL ─── */}
+      <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+
+        {/* Top bar */}
+        <div style={{borderBottom:"1px solid #1e293b",padding:"16px 28px",display:"flex",alignItems:"center",justifyContent:"space-between",background:"#080e1a",flexShrink:0}}>
+          <div style={{display:"flex",alignItems:"center",gap:16}}>
+            <button className="btn-nav" onClick={()=>nav(-1)} style={{background:"transparent",border:"none",color:"#475569",cursor:"pointer",fontSize:22,padding:"4px 10px",borderRadius:8,lineHeight:1,transition:"background .2s"}}>‹</button>
+            <div>
+              <div style={{fontWeight:700,fontSize:18,color:"#f1f5f9"}}>{pretty(cur)}</div>
+              {isToday&&<div style={{fontSize:10,color:"#fbbf24",letterSpacing:2,textTransform:"uppercase",marginTop:1}}>Aujourd'hui</div>}
+            </div>
+            <button className="btn-nav" onClick={()=>nav(1)} style={{background:"transparent",border:"none",color:"#475569",cursor:"pointer",fontSize:22,padding:"4px 10px",borderRadius:8,lineHeight:1,transition:"background .2s"}}>›</button>
+            <button onClick={()=>setCur(new Date())} style={{background:"#162d4a",border:"1px solid #1e3a5a",borderRadius:8,padding:"5px 12px",color:"#60a5fa",cursor:"pointer",fontSize:11,fontFamily:"Outfit",fontWeight:600}}>Aujourd'hui</button>
+          </div>
+
+          {/* View + Sort */}
+          <div style={{display:"flex",gap:12,alignItems:"center"}}>
+            <select value={sortBy} onChange={e=>setSortBy(e.target.value)}
+              style={{background:"#0a1520",border:"1px solid #1e293b",borderRadius:8,padding:"6px 10px",color:"#64748b",fontSize:11,fontFamily:"Outfit"}}>
+              <option value="time">Trier : Heure</option>
+              <option value="priority">Trier : Priorité</option>
+              <option value="category">Trier : Catégorie</option>
+            </select>
+            <div style={{display:"flex",gap:2,background:"#0a1520",borderRadius:9,padding:3}}>
+              {[{k:"list",l:"☰ Liste"},{k:"timeline",l:"⏐ Timeline"},{k:"month",l:"📅 Mois"},{k:"year",l:"📆 Année"},{k:"sport",l:"🏃 Sport"}].map(v=>(
+                <button key={v.k} className="tab-btn" onClick={()=>setView(v.k)}
+                  style={{background:v.k===view?"#162d4a":"transparent",border:"none",
+                    borderRadius:7,padding:"6px 14px",cursor:"pointer",
+                    color:v.k===view?"#60a5fa":"#475569",fontSize:12,fontWeight:v.k===view?700:400,transition:"all .2s"}}>
+                  {v.l}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Content area */}
+        <div style={{flex:1,overflowY:"auto",padding:"24px 28px"}}>
+
+          {/* Add form */}
+          <AddForm onAdd={add}/>
+
+          {/* Overflow tasks from previous day */}
+          {overflowTasks.length>0&&(view==="list"||view==="timeline")&&(
+            <div style={{marginBottom:14,padding:"10px 14px",background:"rgba(251,146,60,.08)",border:"1px solid #fb923c44",borderRadius:12,display:"flex",alignItems:"flex-start",gap:10}}>
+              <span style={{fontSize:16,flexShrink:0}}>⚠️</span>
+              <div>
+                <div style={{fontSize:12,fontWeight:700,color:"#fb923c",marginBottom:4}}>Débordement du jour précédent</div>
+                {overflowTasks.map(t=>{
+                  const [hh,mm]=t.time.split(":").map(Number);
+                  const endMin=hh*60+mm+parseInt(t.duration);
+                  const endH=Math.floor(endMin/60)%24,endM=endMin%60;
+                  const cat=CAT[t.category]||CAT.autre;
+                  return(
+                    <div key={t.id} style={{fontSize:11,color:"#94a3b8",display:"flex",alignItems:"center",gap:6,marginBottom:2}}>
+                      <span style={{color:cat.color}}>●</span>
+                      <span style={{fontWeight:600,color:"#f1f5f9"}}>{t.text}</span>
+                      <span>se termine à {String(endH).padStart(2,"0")}:{String(endM).padStart(2,"0")}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Filter tabs */}
+          {view==="list"&&(
+            <div style={{display:"flex",gap:3,background:"#0a1520",borderRadius:10,padding:3,marginBottom:16,width:"fit-content"}}>
+              {[{k:"all",l:"Toutes"},{k:"todo",l:"À faire"},{k:"done",l:"Faites"}].map(t=>(
+                <button key={t.k} className="tab-btn" onClick={()=>setFilter(t.k)}
+                  style={{background:filter===t.k?"#162d4a":"transparent",border:"none",borderRadius:8,
+                    padding:"6px 16px",cursor:"pointer",color:filter===t.k?"#60a5fa":"#475569",
+                    fontSize:12,fontWeight:filter===t.k?700:400,transition:"all .2s"}}>
+                  {t.l} {t.k==="all"?`(${all.length})`:t.k==="todo"?`(${all.filter(t=>!t.done).length})`:`(${done})`}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Tasks or Timeline or Month or Year or Sport */}
+          {view==="list"?(
+            <div style={{display:"flex",flexDirection:"column",gap:8,maxWidth:700}}>
+              {filtered.length===0?(
+                <div style={{textAlign:"center",padding:"48px 0",color:"#334155",fontSize:14}}>
+                  {filter==="done"?"Aucune tâche complétée pour ce jour":
+                   filter==="todo"?"Toutes les tâches sont faites ! 🎉":
+                   "Aucune tâche planifiée — commence par en ajouter une ✨"}
+                </div>
+              ):filtered.map(t=>(
+                <TaskCard key={t.id} task={t} onToggle={toggle} onDelete={del} onUpdate={upd}/>
+              ))}
+            </div>
+          ):view==="timeline"?(
+            <div style={{maxWidth:700}}>
+              <Timeline tasks={all}/>
+            </div>
+          ):view==="month"?(
+            <MonthCalendar data={data} cur={cur} onSelect={d=>{setCur(d);setView("list");}}/>
+          ):view==="year"?(
+            <YearCalendar data={data} cur={cur} onSelect={d=>{setCur(d);setView("list");}}/>
+          ):(
+            <SportView sport={sport} setSport={setSport}/>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Pomodoro ── */
+const POMODORO_MODES=[
+  {key:"work",  label:"Travail",  duration:25*60, color:"#3b82f6", bg:"#1e3a82"},
+  {key:"short", label:"Pause",    duration:5*60,  color:"#34d399", bg:"#0a2a1e"},
+  {key:"long",  label:"Grande pause", duration:15*60, color:"#a78bfa", bg:"#1e1a3a"},
+];
+
+function FloatingTimer(){
+  const [modeIdx,setModeIdx]=useState(0);
+  const [secondsLeft,setSecondsLeft]=useState(POMODORO_MODES[0].duration);
+  const [running,setRunning]=useState(false);
+  const [minimized,setMinimized]=useState(true);
+  const [sessions,setSessions]=useState(0);
+  const intervalRef=useRef(null);
+  const mode=POMODORO_MODES[modeIdx];
+  const total=mode.duration;
+  const pct=((total-secondsLeft)/total)*100;
+
+  useEffect(()=>{
+    if(running){
+      intervalRef.current=setInterval(()=>{
+        setSecondsLeft(s=>{
+          if(s<=1){
+            clearInterval(intervalRef.current);
+            setRunning(false);
+            if(modeIdx===0)setSessions(n=>n+1);
+            return 0;
+          }
+          return s-1;
+        });
+      },1000);
+    } else { clearInterval(intervalRef.current); }
+    return ()=>clearInterval(intervalRef.current);
+  },[running]);
+
+  const switchMode=idx=>{
+    setModeIdx(idx);
+    setSecondsLeft(POMODORO_MODES[idx].duration);
+    setRunning(false);
+  };
+  const reset=()=>{ setSecondsLeft(total); setRunning(false); };
+  const fmt=s=>`${String(Math.floor(s/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`;
+
+  // SVG ring
+  const r=44, cx=55, cy=55, circ=2*Math.PI*r;
+  const filled=(pct/100)*circ;
+
+  if(minimized) return(
+    <button onClick={()=>setMinimized(false)} title="Ouvrir le Pomodoro" style={{
+      position:"fixed",bottom:24,right:24,zIndex:1000,
+      background:"#0a1520",border:`1px solid ${running?mode.color+"66":"#1e3a5a"}`,
+      borderRadius:"50%",width:48,height:48,cursor:"pointer",
+      display:"flex",alignItems:"center",justifyContent:"center",
+      fontSize:22,transition:"all .2s",
+      boxShadow:running?`0 0 16px ${mode.color}44`:"none"
+    }}>⏱️</button>
+  );
+
+  return(
+    <div style={{
+      position:"fixed",bottom:24,right:24,zIndex:1000,
+      background:"#0a1520",border:`1px solid ${mode.color}33`,
+      borderRadius:24,padding:"20px",width:240,
+      boxShadow:`0 8px 40px ${mode.color}18`,
+      display:"flex",flexDirection:"column",gap:14
+    }}>
+      {/* Header */}
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <span style={{fontSize:11,color:"#475569",textTransform:"uppercase",letterSpacing:2,fontWeight:600}}>Pomodoro</span>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          {sessions>0&&<span style={{fontSize:10,color:mode.color,background:mode.bg,borderRadius:20,padding:"2px 8px",fontWeight:600}}>🍅 {sessions}</span>}
+          <button onClick={()=>setMinimized(true)} style={{background:"transparent",border:"none",color:"#334155",cursor:"pointer",fontSize:18,lineHeight:1,padding:"0 2px",borderRadius:6}}>−</button>
+        </div>
+      </div>
+
+      {/* Mode tabs */}
+      <div style={{display:"flex",gap:4,background:"#070f1a",borderRadius:12,padding:3}}>
+        {POMODORO_MODES.map((m,i)=>(
+          <button key={m.key} onClick={()=>switchMode(i)} style={{
+            flex:1,background:i===modeIdx?mode.bg:"transparent",
+            border:`1px solid ${i===modeIdx?mode.color+"44":"transparent"}`,
+            borderRadius:9,padding:"5px 2px",cursor:"pointer",
+            color:i===modeIdx?mode.color:"#334155",fontSize:9,fontWeight:i===modeIdx?700:400,
+            fontFamily:"Outfit,sans-serif",transition:"all .2s",whiteSpace:"nowrap"
+          }}>{m.label}</button>
+        ))}
+      </div>
+
+      {/* Ring */}
+      <div style={{display:"flex",justifyContent:"center"}}>
+        <svg width="130" height="130" viewBox="0 0 110 110">
+          {/* Outer glow ring bg */}
+          <circle cx={cx} cy={cy} r={r} fill="none" stroke={mode.bg} strokeWidth="12"/>
+          {/* Progress arc */}
+          <circle cx={cx} cy={cy} r={r} fill="none" stroke={mode.color} strokeWidth="12"
+            strokeLinecap="round"
+            strokeDasharray={`${filled} ${circ}`}
+            strokeDashoffset={-(circ/4)}
+            style={{transition:"stroke-dasharray .8s cubic-bezier(.4,0,.2,1),stroke .4s"}}/>
+          {/* Inner circle */}
+          <circle cx={cx} cy={cy} r="36" fill="#070f1a"/>
+          {/* Time */}
+          <text x={cx} y={cy-6} textAnchor="middle" fill="#f1f5f9" fontSize="22" fontWeight="700" fontFamily="Space Grotesk,sans-serif" letterSpacing="-1">{fmt(secondsLeft)}</text>
+          {/* Mode label */}
+          <text x={cx} y={cy+12} textAnchor="middle" fill={mode.color} fontSize="9" fontFamily="Outfit,sans-serif">{mode.label.toUpperCase()}</text>
+          {/* Pct */}
+          <text x={cx} y={cy+24} textAnchor="middle" fill="#334155" fontSize="8" fontFamily="Outfit,sans-serif">{Math.round(pct)}%</text>
+        </svg>
+      </div>
+
+      {/* Controls */}
+      <div style={{display:"flex",gap:8}}>
+        <button onClick={()=>setRunning(r=>!r)} style={{
+          flex:2,background:running?mode.bg:`linear-gradient(135deg,${mode.color},${mode.color}cc)`,
+          border:`1px solid ${mode.color}55`,borderRadius:14,padding:"11px",
+          color:"#fff",cursor:"pointer",fontSize:20,lineHeight:1,
+          fontWeight:700,transition:"all .2s",
+          boxShadow:running?"none":`0 4px 16px ${mode.color}44`
+        }}>{running?"⏸":"▶"}</button>
+        <button onClick={reset} style={{
+          flex:1,background:"#0f1e30",border:"1px solid #1e293b",
+          borderRadius:14,padding:"11px",color:"#475569",
+          cursor:"pointer",fontSize:16,transition:"all .2s"
+        }}>↺</button>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<><App/><FloatingTimer/></>);
+</script>
+</body>
+</html>
